@@ -1,0 +1,174 @@
+module tb;
+
+    logic clk;
+    logic rst_n;
+
+    logic write_en, read_en;
+    logic [31:0] address, write_data;
+    logic interrupt;
+
+    logic [31:0] read_data;
+    logic irq_status, error;
+
+    integer pass_count = 0;
+    integer fail_count = 0;
+
+    logic [31:0] result;
+
+    // DUT
+    riscv_soc dut (
+        .clk(clk),
+        .rst_n(rst_n),
+        .write_en(write_en),
+        .read_en(read_en),
+        .address(address),
+        .write_data(write_data),
+        .interrupt(interrupt),
+        .read_data(read_data),
+        .irq_status(irq_status),
+        .error(error)
+    );
+
+    // Clock generation
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    // Waveform generation
+    initial begin
+        $dumpfile("dump.vcd");
+        $dumpvars(0, tb);
+    end
+
+    // Write task
+    task automatic bus_write(
+        input logic [31:0] addr,
+        input logic [31:0] data
+    );
+        @(negedge clk);
+        address = addr;
+        write_data = data;
+        write_en = 1;
+        read_en = 0;
+
+        @(negedge clk);
+        write_en = 0;
+    endtask
+
+    // Read task
+    task automatic bus_read(
+        input logic [31:0] addr,
+        output logic [31:0] data
+    );
+        @(negedge clk);
+        address = addr;
+        read_en = 1;
+        write_en = 0;
+
+        @(posedge clk);
+        #1;
+        data = read_data;
+
+        @(negedge clk);
+        read_en = 0;
+    endtask
+
+    // Scoreboard check
+    task automatic check_data(
+        input logic [31:0] expected,
+        input logic [31:0] actual,
+        input string test_name
+    );
+        if (actual === expected) begin
+            $display("PASS: %s", test_name);
+            pass_count = pass_count + 1;
+        end
+        else begin
+            $display("FAIL: %s Expected=%h Actual=%h",
+                     test_name, expected, actual);
+            fail_count = fail_count + 1;
+        end
+    endtask
+
+    // Main test
+    initial begin
+
+        $display("==============================");
+        $display(" RISC-V SOC VERIFICATION START");
+        $display("==============================");
+
+        rst_n = 0;
+        write_en = 0;
+        read_en = 0;
+        address = 0;
+        write_data = 0;
+        interrupt = 0;
+
+        repeat (3) @(negedge clk);
+        rst_n = 1;
+
+        // TEST 1: Memory write/read
+        bus_write(32'h00000004, 32'h12345678);
+        bus_read(32'h00000004, result);
+
+        check_data(32'h12345678,
+                   result, "MEMORY READ WRITE");
+
+        // TEST 2: Second memory location
+        bus_write(32'h00000008, 32'hABCDEF12);
+        bus_read(32'h00000008, result);
+
+        check_data(32'hABCDEF12,
+                   result, "SECOND MEMORY LOCATION");
+
+        // TEST 3: Peripheral write/read
+        bus_write(32'h10000000, 32'h55AA55AA);
+        bus_read(32'h10000000, result);
+
+        check_data(32'h55AA55AA,
+                   result, "PERIPHERAL READ WRITE");
+
+        // TEST 4: Interrupt
+        @(negedge clk);
+        interrupt = 1;
+
+        @(posedge clk);
+        #1;
+
+        check_data(32'h00000001,
+                   {31'b0, irq_status}, "INTERRUPT TEST");
+
+        @(negedge clk);
+        interrupt = 0;
+
+        // TEST 5: Invalid address
+        @(negedge clk);
+        address = 32'h20000000;
+        read_en = 1;
+
+        @(posedge clk);
+        #1;
+
+        check_data(32'h00000001,
+                   {31'b0, error}, "INVALID ADDRESS TEST");
+
+        @(negedge clk);
+        read_en = 0;
+
+        // Final result
+        $display("==============================");
+        $display("       TEST SUMMARY");
+        $display("==============================");
+
+        $display("PASSED = %0d", pass_count);
+        $display("FAILED = %0d", fail_count);
+
+        if (fail_count == 0)
+            $display("ALL TESTS PASSED");
+        else
+            $display("SOME TESTS FAILED");
+
+        $finish;
+
+    end
+
+endmodule
