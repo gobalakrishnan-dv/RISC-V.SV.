@@ -1,0 +1,57 @@
+module riscv_soc (
+    input logic clk,
+    input logic rst_n,
+    input logic write_en,
+    input logic read_en,
+    input logic [31:0] address,
+    input logic [31:0] write_data,
+    input logic interrupt,
+
+    output logic [31:0] read_data,
+    output logic irq_status,
+    output logic error
+);
+
+    logic [31:0] memory [0:255];
+    logic [31:0] peripheral_reg;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            peripheral_reg <= 0;
+            read_data <= 0;
+            irq_status <= 0;
+            error <= 0;
+        end
+        else begin
+            error <= 0;
+            irq_status <= interrupt;
+
+            if (write_en) begin
+                if (address < 32'h00000400 &&
+                    address[1:0] == 0)
+                    memory[address[9:2]] <= write_data;
+
+                else if (address == 32'h10000000)
+                    peripheral_reg <= write_data;
+
+                else
+                    error <= 1;
+            end
+
+            if (read_en) begin
+                if (address < 32'h00000400 &&
+                    address[1:0] == 0)
+                    read_data <= memory[address[9:2]];
+
+                else if (address == 32'h10000000)
+                    read_data <= peripheral_reg;
+
+                else begin
+                    read_data <= 0;
+                    error <= 1;
+                end
+            end
+        end
+    end
+
+endmodule
